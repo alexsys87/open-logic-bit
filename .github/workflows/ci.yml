@@ -295,10 +295,82 @@ jobs:
           path: dist/
 
   #---------------------------------------------------------------
+  windows:
+    name: PulseView for Windows (MSYS2) + end-to-end
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git make
+          pacboy: >-
+            toolchain:p autotools:p cmake:p ninja:p pkgconf:p
+            glib2:p glibmm:p libzip:p libusb:p libftdi:p hidapi:p
+            libserialport:p nettle:p doxygen:p python:p boost:p
+            qt5-base:p qt5-svg:p qt5-tools:p ntldd:p
+
+      - name: Build libsigrok, libsigrokdecode, sigrok-cli, PulseView
+        shell: msys2 {0}
+        run: bash software/libsigrok/build-windows.sh dist
+
+      # From here on MSYS2 is out of reach: the bundle has to run on its own
+      - name: Hide MSYS2
+        shell: pwsh
+        run: |
+          # The toolchain and every MSYS2 DLL live in ucrt64
+          Rename-Item "${{ steps.msys2.outputs.msys2-location }}\ucrt64" ucrt64-hidden
+
+      - name: sigrok-cli end-to-end against the fake server
+        shell: bash
+        run: |
+          B=$PWD/dist/PulseView-olb/bin
+          printf '#!/bin/sh\nPATH=/c/Windows/System32:/c/Windows exec "%s/sigrok-cli.exe" "$@"\n' "$B" > cli.sh
+          chmod +x cli.sh
+          ./cli.sh --version
+          ./cli.sh -L > drivers.txt
+          grep -E "^  olb-zynq" drivers.txt
+          # protocol decoders: needs the bundled Python and decoder files
+          sed -n '/protocol decoders/,$p' drivers.txt | grep -E "^  uart "
+          python --version
+          SIGROK_CLI=$PWD/cli.sh PYTHON=python sh software/tests/e2e_fake.sh
+
+      - name: PulseView finds and opens the device
+        shell: bash
+        run: |
+          B=$PWD/dist/PulseView-olb/bin
+          export QT_QPA_PLATFORM=offscreen
+          PATH=/c/Windows/System32:/c/Windows "$B/pulseview.exe" -V > pv-version.txt 2>&1 || true
+          cat pv-version.txt
+          grep -E "^  olb-zynq" pv-version.txt
+          python software/tests/fake_olb_server.py --port 7361 > server.log 2>&1 &
+          sleep 2
+          PATH=/c/Windows/System32:/c/Windows timeout 25 "$B/pulseview.exe" -l 5 \
+            -d olb-zynq:conn=tcp/127.0.0.1/7361 > pv.log 2>&1 || true
+          grep "olb-zynq" pv.log || true
+          grep -q "olb-zynq: Found olb-server" pv.log
+          grep -q "olb-zynq: Opening device instance" pv.log
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/PulseView-olb -DestinationPath dist/PulseView-olb-windows-x86_64.zip
+          Remove-Item -Recurse dist/PulseView-olb
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pulseview-olb-windows-x86_64
+          path: dist/
+
+  #---------------------------------------------------------------
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [gateware, server, openwrt, sigrok, alpine]
+    needs: [gateware, server, openwrt, sigrok, alpine, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
