@@ -65,7 +65,7 @@ jobs:
           arm-linux-gnueabihf-strip dist/*-armhf
           file dist/*
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: olb-server-armhf
           path: dist/
@@ -107,8 +107,34 @@ jobs:
           find bin -name 'olb-*.ipk' -exec cp {} ../dist/ \;
           ls -la ../dist
           test -n "$(ls ../dist/olb-server_*.ipk)"
+          test -n "$(ls ../dist/olb-la-test_*.ipk)"
 
-      - uses: actions/upload-artifact@v5
+      - name: Check package contents
+        run: |
+          set -e
+          # ipk = gzip'ed tar holding control.tar.gz and data.tar.gz
+          check() {
+            ipk=$1; shift
+            d=$(mktemp -d)
+            tar -xzf "$ipk" -C "$d"
+            tar -xzf "$d/control.tar.gz" -C "$d"
+            mkdir "$d/data" && tar -xzf "$d/data.tar.gz" -C "$d/data"
+            echo "== $(basename "$ipk")"
+            grep -E '^(Package|Version|Architecture|Depends):' "$d/control"
+            grep -q '^Architecture: arm_cortex-a9_neon' "$d/control"
+            (cd "$d/data" && find . -type f | sort)
+            for f in "$@"; do
+              test -f "$d/data/$f" || { echo "missing $f"; exit 1; }
+            done
+            for b in $(cd "$d/data" && find . -type f -path '*bin/*'); do
+              file "$d/data/$b" | tee /dev/stderr | grep -q 'ELF 32-bit LSB.*ARM'
+            done
+          }
+          check dist/olb-server_*.ipk usr/sbin/olb-server \
+                etc/init.d/olb-server etc/config/olb-server
+          check dist/olb-la-test_*.ipk usr/bin/olb-la-test
+
+      - uses: actions/upload-artifact@v6
         with:
           name: openwrt-23.05-zynq-ipk
           path: dist/
@@ -170,7 +196,7 @@ jobs:
           tar czf "dist/libsigrok-olb-zynq-${{ matrix.variant }}-ubuntu24.04-x86_64.tar.gz" \
             -C dist "sigrok-${{ matrix.variant }}"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: libsigrok-${{ matrix.variant }}-ubuntu24.04-x86_64
           path: dist/*.tar.gz
@@ -184,7 +210,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           path: artifacts
           merge-multiple: true
