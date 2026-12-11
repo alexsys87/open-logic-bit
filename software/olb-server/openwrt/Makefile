@@ -55,9 +55,9 @@ define Package/olb-la-test/description
 endef
 
 define Build/Prepare
-	mkdir -p $(PKG_BUILD_DIR)/src $(PKG_BUILD_DIR)/la_test
+	mkdir -p $(PKG_BUILD_DIR)/src $(PKG_BUILD_DIR)/la_test_src
 	$(CP) $(REPO_SW)/src/* $(PKG_BUILD_DIR)/src/
-	$(CP) $(REPO_SW)/../la_test/la_test.c $(PKG_BUILD_DIR)/la_test/
+	$(CP) $(REPO_SW)/../la_test/la_test.c $(PKG_BUILD_DIR)/la_test_src/
 endef
 
 define Build/Compile
@@ -67,7 +67,7 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/src/olb_server.c $(PKG_BUILD_DIR)/src/backend_devmem.c \
 		$(TARGET_LDFLAGS)
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_CPPFLAGS) -Wall \
-		-o $(PKG_BUILD_DIR)/la_test $(PKG_BUILD_DIR)/la_test/la_test.c \
+		-o $(PKG_BUILD_DIR)/olb-la-test $(PKG_BUILD_DIR)/la_test_src/la_test.c \
 		$(TARGET_LDFLAGS)
 endef
 
@@ -80,7 +80,7 @@ endef
 
 define Package/olb-la-test/install
 	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/la_test $(1)/usr/bin/olb-la-test
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/olb-la-test $(1)/usr/bin/
 endef
 
 $(eval $(call BuildPackage,olb-server))
