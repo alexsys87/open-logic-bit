@@ -352,7 +352,9 @@ jobs:
           python software/tests/fake_olb_server.py --port 7361 > server.log 2>&1 &
           sleep 2
           rc=0
-          PATH=/c/Windows/System32:/c/Windows timeout 25 "$B/pulseview.exe" -c -l 5 \
+          # Git Bash's timeout and env by full path: with PATH cut down to
+          # the Windows folders, "timeout" would be Windows' TIMEOUT.EXE
+          /usr/bin/timeout 25 /usr/bin/env PATH=/c/Windows/System32:/c/Windows "$B/pulseview.exe" -c -l 5 \
             -d olb-zynq:conn=tcp/127.0.0.1/7361 > pv.log 2>&1 || rc=$?
           echo "pulseview exit code $rc (124 = still running after 25 s)"
           grep -E "olb-zynq|rror|arning" pv.log || true
