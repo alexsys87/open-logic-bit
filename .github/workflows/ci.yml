@@ -24,10 +24,13 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Install simulators
-        run: sudo apt-get update && sudo apt-get install -y iverilog verilator
+        run: sudo apt-get update && sudo apt-get install -y iverilog verilator tcl
 
       - name: RTL regression (Icarus Verilog)
         run: sh gateware/sim/run.sh
+
+      - name: Antminer S9 pin constraints generator (tclsh)
+        run: sh gateware/scripts/test_s9_constraints.sh
 
       - name: Lint (Verilator)
         run: |
@@ -348,9 +351,13 @@ jobs:
           grep -E "^  olb-zynq" pv-version.txt
           python software/tests/fake_olb_server.py --port 7361 > server.log 2>&1 &
           sleep 2
-          PATH=/c/Windows/System32:/c/Windows timeout 25 "$B/pulseview.exe" -l 5 \
-            -d olb-zynq:conn=tcp/127.0.0.1/7361 > pv.log 2>&1 || true
-          grep "olb-zynq" pv.log || true
+          rc=0
+          PATH=/c/Windows/System32:/c/Windows timeout 25 "$B/pulseview.exe" -c -l 5 \
+            -d olb-zynq:conn=tcp/127.0.0.1/7361 > pv.log 2>&1 || rc=$?
+          echo "pulseview exit code $rc (124 = still running after 25 s)"
+          grep -E "olb-zynq|rror|arning" pv.log || true
+          echo "--- last lines of pv.log"; tail -40 pv.log
+          echo "--- fake server"; cat server.log
           grep -q "olb-zynq: Found olb-server" pv.log
           grep -q "olb-zynq: Opening device instance" pv.log
 

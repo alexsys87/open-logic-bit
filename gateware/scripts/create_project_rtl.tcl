@@ -15,6 +15,12 @@ set part       xc7z010clg400-1
 set root_dir   [file normalize [file dirname [info script]]/..]
 set out_dir    $root_dir/build
 
+# s9 = Antminer S9 pins from constraints/antminer_s9_pins.tcl,
+# generic = pins by hand in constraints/logic_analyzer.xdc
+set board      s9
+# Probe pins (1..32): the NUM_PROBES generic of system_top
+set num_probes 16
+
 file mkdir $out_dir
 create_project $proj_name $out_dir/$proj_name -part $part -force
 
@@ -32,8 +38,18 @@ add_files -norecurse [list \
 set_property is_global_include true [get_files */logic_capture_defs.v]
 set_property include_dirs [list $root_dir/rtl/core] [current_fileset]
 set_property top system_top [current_fileset]
+set_property generic "NUM_PROBES=$num_probes" [current_fileset]
 
 add_files -fileset constrs_1 -norecurse $root_dir/constraints/logic_analyzer.xdc
+if {$board eq "s9"} {
+    # system_top has no external clock input
+    source $root_dir/scripts/s9_constraints.tcl
+    add_files -fileset constrs_1 -norecurse [olb_s9_write_xdc \
+        $root_dir/constraints/antminer_s9_pins.tcl $num_probes 0 \
+        $out_dir/antminer_s9_probes.xdc]
+} elseif {$board ne "generic"} {
+    error "board must be s9 or generic"
+}
 
 #-----------------------------------------------------------------
 # PS7 IP

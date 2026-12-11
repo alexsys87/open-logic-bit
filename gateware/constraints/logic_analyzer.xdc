@@ -99,8 +99,13 @@ set_clock_groups -asynchronous -name async_core_sample \
 #set_property IOB TRUE [get_cells system_i/logic_analyzer_axi_0/inst/u_input/resync_ms_q_reg[1]]
 #-----------------------------------------------------------------
 
-# One line per probe pin: probes_i[0 .. NUM_PROBES-1]. Every top level
-# port needs a pin, otherwise write_bitstream fails (NSTD-1 / UCIO-1).
+# Antminer S9 (board = s9 in the project scripts): leave the lines below
+# commented. The probe and ext_clk_i pins come from
+# constraints/antminer_s9_pins.tcl, written to build/antminer_s9_probes.xdc.
+#
+# Other boards: one line per probe pin, probes_i[0 .. NUM_PROBES-1]. Every
+# top level port needs a pin, otherwise write_bitstream fails (NSTD-1 /
+# UCIO-1).
 #set_property -dict {PACKAGE_PIN <PIN> IOSTANDARD LVCMOS33} [get_ports {probes_i[0]}]
 #set_property -dict {PACKAGE_PIN <PIN> IOSTANDARD LVCMOS33} [get_ports {probes_i[1]}]
 # ...

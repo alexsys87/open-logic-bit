@@ -57,9 +57,12 @@ rtl/
   core/                     ядро захвата из upstream (см. исправления выше)
 constraints/
   logic_analyzer.xdc        шаблон: clock groups, места под пины
+  antminer_s9_pins.tcl      пины пробников и внешнего такта на Antminer S9
 scripts/
   create_project_bd.tcl     сборка через Block Design (рекомендуется)
   create_project_rtl.tcl    сборка через system_top.v без BD
+  s9_constraints.tcl        XDC пинов S9 ровно на num_probes пробников
+  test_s9_constraints.sh    проверка генератора (tclsh, без Vivado)
 sim/
   run.sh                    вся регрессия под Icarus Verilog
   tb_logic_analyzer_axi.v   базовый тест захвата
@@ -81,18 +84,20 @@ docs/
 vivado -mode batch -source scripts/create_project_bd.tcl
 ```
 
-В начале скрипта три настройки:
+В начале скрипта настройки:
 
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
+| `board` | `s9` | `s9` — пины из `constraints/antminer_s9_pins.tcl`, XDC генерируется в `build/`; `generic` — пины вручную в `logic_analyzer.xdc` |
 | `num_probes` | 16 | Число пинов пробников, 1…32. `NUM_CHANNELS` ядра выводится автоматически (16/24/32) |
 | `ext_clk_support` | 0 | 1 — внешний такт сэмплирования с пина `ext_clk_i`; 0 — вход внутри привязан к нулю |
 | `status_leds` | 0 | 1 — вывести `led_*` наружу. Только когда для них есть пины в XDC |
 
 **Важно:** секция настройки PS7 в обоих TCL — заготовка (включены GP0, HP0 —
 64 бита в BD-потоке и 32 бита в RTL-потоке, FCLK0/FCLK1 = 100 МГц). DDR/MIO нужно взять из вашего рабочего проекта под
-конкретную плату, иначе PS не поднимет память. Пины пробников — в
-`constraints/logic_analyzer.xdc`. Каждому порту верхнего уровня нужен пин, иначе
+конкретную плату, иначе PS не поднимет память. Пины пробников на S9 — в
+`constraints/antminer_s9_pins.tcl` (таблица и входной буфер — `docs/PORTS.md`,
+«Antminer S9»), на другой плате — в `constraints/logic_analyzer.xdc`. Каждому порту верхнего уровня нужен пин, иначе
 `write_bitstream` остановится на DRC `NSTD-1` / `UCIO-1` — поэтому внешний такт
 и светодиоды по умолчанию наружу не выводятся.
 

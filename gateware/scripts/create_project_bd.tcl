@@ -23,6 +23,12 @@ set out_dir    $root_dir/build
 #-----------------------------------------------------------------
 # User settings
 #-----------------------------------------------------------------
+# s9      = Antminer S9 control board: the probe (and external clock)
+#           pins come from constraints/antminer_s9_pins.tcl, written to
+#           build/antminer_s9_probes.xdc for exactly num_probes pins
+# generic = fill in the pins in constraints/logic_analyzer.xdc by hand
+set board           s9
+
 # Number of probe pins on the board (1..32)
 set num_probes      16
 
@@ -62,6 +68,14 @@ set_property is_global_include true [get_files */logic_capture_defs.v]
 set_property include_dirs [list $root_dir/rtl/core] [current_fileset]
 
 add_files -fileset constrs_1 -norecurse $root_dir/constraints/logic_analyzer.xdc
+if {$board eq "s9"} {
+    source $root_dir/scripts/s9_constraints.tcl
+    add_files -fileset constrs_1 -norecurse [olb_s9_write_xdc \
+        $root_dir/constraints/antminer_s9_pins.tcl $num_probes \
+        $ext_clk_support $out_dir/antminer_s9_probes.xdc]
+} elseif {$board ne "generic"} {
+    error "board must be s9 or generic"
+}
 
 update_compile_order -fileset sources_1
 
@@ -178,8 +192,13 @@ set_property top ${bd_name}_wrapper [current_fileset]
 update_compile_order -fileset sources_1
 
 puts "INFO: project created: $num_probes probe pins, NUM_CHANNELS = $num_channels"
-puts "INFO: fill in the PS7 board settings and the pin locations in"
-puts "INFO: constraints/logic_analyzer.xdc before building."
+if {$board eq "s9"} {
+    puts "INFO: probe pins: build/antminer_s9_probes.xdc (from constraints/antminer_s9_pins.tcl)"
+    puts "INFO: fill in the PS7 board settings before building."
+} else {
+    puts "INFO: fill in the PS7 board settings and the pin locations in"
+    puts "INFO: constraints/logic_analyzer.xdc before building."
+}
 
 # Uncomment to build straight through:
 #launch_runs impl_1 -to_step write_bitstream -jobs 8
