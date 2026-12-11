@@ -1,0 +1,19 @@
+# olb-server
+software/olb-server/olb-server
+software/olb-server/olb-server-sim
+software/olb-server/build-sim/
+
+# sigrok builds (software/libsigrok/build.sh)
+build-sigrok/
+dist/
+
+# Vivado
+gateware/build/
+*.jou
+*.log
+.Xil/
+
+# simulation leftovers
+*.vvp
+*.vcd
+__pycache__/

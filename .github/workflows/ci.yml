@@ -1,0 +1,198 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENWRT_SDK: openwrt-sdk-23.05.6-zynq-generic_gcc-12.3.0_musl_eabi.Linux-x86_64
+  OPENWRT_SDK_URL: https://archive.openwrt.org/releases/23.05.6/targets/zynq/generic
+  OPENWRT_SDK_SHA256: c860404852c5a13bb13a12d610e86d750ee7b76cae77289b90e91ad36f5c3ba0
+
+jobs:
+  #---------------------------------------------------------------
+  gateware:
+    name: Gateware simulation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install simulators
+        run: sudo apt-get update && sudo apt-get install -y iverilog verilator
+
+      - name: RTL regression (Icarus Verilog)
+        run: sh gateware/sim/run.sh
+
+      - name: Lint (Verilator)
+        run: |
+          verilator --lint-only -Wall -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME \
+            -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Igateware/rtl/core \
+            --top-module logic_analyzer_axi \
+            gateware/rtl/core/*.v gateware/rtl/la_rst_sync.v gateware/rtl/logic_analyzer_axi.v
+          for n in 1 16 32; do
+            verilator --lint-only -Wall -GNUM_PROBES=$n --top-module la_probe_adapter \
+              gateware/rtl/la_probe_adapter.v
+          done
+
+  #---------------------------------------------------------------
+  server:
+    name: olb-server (host + static armhf)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf
+
+      - name: Host build (warnings are errors)
+        run: make -C software/olb-server CFLAGS="-O2 -Werror"
+
+      - name: Static armhf build for the board
+        run: |
+          mkdir -p dist
+          make -C software/olb-server clean
+          make -C software/olb-server CC=arm-linux-gnueabihf-gcc \
+            CFLAGS="-O2 -Werror" LDFLAGS=-static olb-server
+          cp software/olb-server/olb-server dist/olb-server-armhf
+          arm-linux-gnueabihf-gcc -O2 -Wall -Werror -static \
+            -o dist/olb-la-test-armhf software/la_test/la_test.c
+          arm-linux-gnueabihf-strip dist/*-armhf
+          file dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olb-server-armhf
+          path: dist/
+
+  #---------------------------------------------------------------
+  openwrt:
+    name: OpenWrt package (23.05 zynq SDK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OPENWRT_SDK }}.tar.xz
+          key: ${{ env.OPENWRT_SDK }}
+
+      - name: Download SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: curl -fsSL -o "$OPENWRT_SDK.tar.xz" "$OPENWRT_SDK_URL/$OPENWRT_SDK.tar.xz"
+
+      - name: Verify and unpack SDK
+        run: |
+          echo "$OPENWRT_SDK_SHA256  $OPENWRT_SDK.tar.xz" | sha256sum -c -
+          tar xf "$OPENWRT_SDK.tar.xz"
+          mv "$OPENWRT_SDK" sdk
+
+      - name: Build olb-server and olb-la-test packages
+        working-directory: sdk
+        run: |
+          ln -s "$GITHUB_WORKSPACE/software/olb-server/openwrt" package/olb-server
+          make defconfig > /dev/null
+          echo "CONFIG_PACKAGE_olb-server=m"  >> .config
+          echo "CONFIG_PACKAGE_olb-la-test=m" >> .config
+          make defconfig > /dev/null
+          make package/olb-server/compile -j"$(nproc)" V=s
+          mkdir -p ../dist
+          find bin -name 'olb-*.ipk' -exec cp {} ../dist/ \;
+          ls -la ../dist
+          test -n "$(ls ../dist/olb-server_*.ipk)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-23.05-zynq-ipk
+          path: dist/
+
+  #---------------------------------------------------------------
+  sigrok:
+    name: libsigrok ${{ matrix.variant }} + end-to-end
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ['0.5.2', master]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config \
+            libglib2.0-dev libzip-dev python3-dev verilator \
+            libusb-1.0-0-dev libftdi1-dev libserialport-dev libhidapi-dev \
+            libbluetooth-dev nettle-dev libieee1284-3-dev
+
+      - name: Build libsigrok + olb-zynq driver, sigrok-cli (all drivers)
+        run: |
+          sh software/libsigrok/build.sh "${{ matrix.variant }}" \
+            "$PWD/dist/sigrok-${{ matrix.variant }}" all-drivers
+
+      - name: Build olb-server with the gateware as a Verilator model
+        run: make -C software/olb-server sim
+
+      - name: Protocol self test (olb-server-sim + reference client)
+        run: |
+          software/olb-server/olb-server-sim -p 7350 -s 0x400000 -1 &
+          sleep 1
+          python3 software/tests/olb_client.py --port 7350 selftest
+
+      - name: End-to-end (sigrok-cli -> olb-zynq -> olb-server -> RTL)
+        run: |
+          export LD_LIBRARY_PATH="$PWD/dist/sigrok-${{ matrix.variant }}/lib"
+          export SIGROK_CLI="$PWD/dist/sigrok-${{ matrix.variant }}/bin/sigrok-cli"
+          export OLB_SERVER_SIM="$PWD/software/olb-server/olb-server-sim"
+          timeout 900 sh software/tests/e2e_sigrok.sh
+
+      - name: Drop-in check with the distribution PulseView
+        if: matrix.variant == '0.5.2'
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseview
+          software/olb-server/olb-server-sim -p 7351 -s 0x400000 > server.log 2>&1 &
+          sleep 1
+          LD_LIBRARY_PATH="$PWD/dist/sigrok-0.5.2/lib" QT_QPA_PLATFORM=offscreen \
+            timeout 20 pulseview -l 5 -d olb-zynq:conn=tcp/127.0.0.1/7351 > pv.log 2>&1 || true
+          grep "olb-zynq" pv.log
+          grep -q "olb-zynq: Found olb-server" pv.log
+          grep -q "olb-zynq: Opening device instance" pv.log
+
+      - name: Package
+        run: |
+          tar czf "dist/libsigrok-olb-zynq-${{ matrix.variant }}-ubuntu24.04-x86_64.tar.gz" \
+            -C dist "sigrok-${{ matrix.variant }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsigrok-${{ matrix.variant }}-ubuntu24.04-x86_64
+          path: dist/*.tar.gz
+
+  #---------------------------------------------------------------
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [gateware, server, openwrt, sigrok]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la artifacts
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes artifacts/*
