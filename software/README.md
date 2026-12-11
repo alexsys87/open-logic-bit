@@ -26,7 +26,8 @@
 | `olb-server/` | сервер, backend симуляции, OpenWrt-пакет | Apache-2.0 |
 | `libsigrok/` | драйвер `olb-zynq`, скрипты встраивания и сборки | GPL-3.0-or-later |
 | `la_test/` | утилита bring-up без sigrok | Apache-2.0 |
-| `tests/` | протокольный и сквозной тесты | Apache-2.0 |
+| `alpine/` | пакеты `.apk` для Alpine и патч DTS для Antminer S9 | Apache-2.0 |
+| `tests/` | протокольный, сквозной тесты и проверки защит | Apache-2.0 |
 
 ## 1. Плата
 
@@ -83,6 +84,11 @@ config olb-server 'main'
 logread -e olb-server
 ```
 
+**Alpine (Antminer S9, `alpine_linux_manual`).** Пакеты `olb-server`,
+`olb-server-openrc`, `olb-la-test` и патч DTS с буфером на `0x0d000000` —
+[`alpine/README.md`](alpine/README.md). Готовые `.apk` — артефакт CI
+`alpine-3.25-armv7-apk`.
+
 **Статический бинарник.** Артефакт CI `olb-server-armhf` — статически
 слинкованный ARMv7, работает и на OpenWrt (musl), и на glibc-дистрибутивах:
 
@@ -90,8 +96,21 @@ logread -e olb-server
 olb-server --reg-base 0x43c00000 --buf-base 0x1f000000 --buf-size 0x01000000
 ```
 
-При старте сервер записывает окно буфера в ядро и проверяет `STS.BUF_ERR`. Если
-битстрим не загружен или адреса неверны, он сообщит об этом и завершится.
+До первого обращения к PL сервер (и `olb-la-test`) проверяет:
+- что bitstream загружен: `/sys/class/fpga_manager/*/state` = `operating`;
+  доступ к пустой PL вешает процессор. Ключ `-P` отключает проверку;
+- что буфер не пересекается с `System RAM` в `/proc/iomem`, то есть
+  зарезервирован с `no-map`.
+
+Затем сервер записывает окно буфера в ядро и проверяет `STS.BUF_ERR`. При любой
+ошибке он сообщает о ней и завершается.
+
+**Ширина HP-порта.** Если ядро стоит на 32-битном HP, а загрузчик не выполняет
+`ps7_init` дизайна (SPL Alpine для S9 оставляет все HP 64-битными), каждое
+второе слово в DDR будет неверным. `--afi32 <n>` выставляет `32BitEn` порта
+`n` при старте. Проверка тракта: `olb-la-test -t -c 32` сверяет каждое слово
+встроенного счётчика. Подробности — `gateware/docs/PORTS.md`, «Ширина
+HP-порта».
 
 Ключ `-l 127.0.0.1` ограничивает доступ самой платой. Аутентификации в
 протоколе нет, поэтому сервер не стоит открывать за пределы доверенной сети.
@@ -239,6 +258,15 @@ sigrok-cli → libsigrok → `olb-zynq` → TCP → сервер → RTL и пр
 С `olb-server-sim` можно подключить и PulseView — так удобно разбираться с
 драйвером без платы.
 
+Проверки, которые относятся к настоящей плате, идут без неё:
+- `tests/pl_check.sh` — отказ на пустой PL по поддельному
+  `/sys/class/fpga_manager`;
+- `tests/devmem_file_test.sh` — `olb-la-test` и сервер, собранные с файлом
+  вместо `/dev/mem`: проверка тестового шаблона (включая картину «каждое
+  второе слово» при неверной ширине HP), запись `32BitEn` в нужный AFI и отказ
+  при буфере внутри `System RAM`. С `CC=arm-linux-gnueabihf-gcc CFLAGS=-static
+  RUN=qemu-arm` тест идёт под ARM.
+
 ## 6. CI
 
 `.github/workflows/ci.yml`, на каждый push и pull request:
@@ -246,8 +274,9 @@ sigrok-cli → libsigrok → `olb-zynq` → TCP → сервер → RTL и пр
 | Задача | Что делает | Артефакт |
 |---|---|---|
 | Gateware simulation | регрессия RTL (Icarus) + lint (Verilator) | — |
-| olb-server | сборка с `-Werror` для хоста и статически для armhf | `olb-server-armhf` |
-| OpenWrt package | сборка пакетов SDK OpenWrt 23.05.6 `zynq/generic` | `openwrt-23.05-zynq-ipk` |
+| olb-server | сборка с `-Werror` для хоста и статически для armhf, проверки защит | `olb-server-armhf` |
+| OpenWrt package | сборка пакетов SDK OpenWrt 23.05.6 `zynq/generic`, проверка состава ipk | `openwrt-23.05-zynq-ipk` |
+| Alpine apk | `abuild` в Alpine 3.25 armv7 (qemu) с тестами в `check()`, установка в чистый контейнер, проверка патча DTS на `alpine_linux_manual` и Linux v6.6.164 | `alpine-3.25-armv7-apk` |
 | libsigrok 0.5.2 / master | сборка со всеми драйверами, протокольный и сквозной тесты, проверка подмены под штатный PulseView | `libsigrok-*-ubuntu24.04-x86_64` |
 
 На тег `v*` артефакты прикладываются к GitHub Release.

@@ -53,6 +53,14 @@ jobs:
       - name: Host build (warnings are errors)
         run: make -C software/olb-server CFLAGS="-O2 -Werror"
 
+      - name: PL state check (fake FPGA manager)
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -o /tmp/la_test software/la_test/la_test.c
+          sh software/tests/pl_check.sh software/olb-server/olb-server /tmp/la_test
+
+      - name: la_test / olb-server against a file in place of /dev/mem
+        run: sh software/tests/devmem_file_test.sh
+
       - name: Static armhf build for the board
         run: |
           mkdir -p dist
@@ -202,10 +210,94 @@ jobs:
           path: dist/*.tar.gz
 
   #---------------------------------------------------------------
+  alpine:
+    name: Alpine apk (3.25 armv7) + S9 DTS
+    runs-on: ubuntu-24.04
+    env:
+      ALPINE_IMAGE: alpine:3.25
+      # Kernel and board files the S9 DTS patch is checked against
+      KERNEL_TAG: v6.6.164
+      ALPINE_MANUAL_REF: bbbe4d04d2a8df9bd3270d988d0b65cb460a9a73
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm
+
+      - name: Build the packages with abuild (armv7 under qemu)
+        run: |
+          mkdir -p dist
+          docker run --rm --platform linux/arm/v7 -v "$PWD":/src "$ALPINE_IMAGE" sh -euxc '
+            apk add --no-cache alpine-sdk sudo
+            adduser -D -s /bin/ash builder
+            addgroup builder abuild
+            echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+            cp -R /src /home/builder/src
+            chown -R builder:builder /home/builder/src
+            su - builder -c "SUDO=sudo abuild-keygen -a -i -n && sh src/software/alpine/build-apk.sh packages"
+            cp -R /home/builder/packages/olb /src/dist/
+            cp /home/builder/.abuild/*.rsa.pub /src/dist/olb/
+            chmod -R a+rX /src/dist
+          '
+          find dist -type f | sort
+
+      - name: Install into a clean container and smoke test
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD/dist":/dist "$ALPINE_IMAGE" sh -euxc '
+            cp /dist/olb/*.rsa.pub /etc/apk/keys/
+            apk add --no-cache --repository /dist/olb olb-server olb-server-openrc olb-la-test
+            apk info -L olb-server olb-server-openrc olb-la-test
+            uname -m; file_out=$(head -c 20 /usr/sbin/olb-server | od -An -tx1 | tr -d " \n")
+            test "${file_out#7f454c4601}" != "$file_out"   # ELF, 32-bit
+            /usr/sbin/olb-server -h | head -2
+            /usr/bin/olb-la-test -h | head -2
+            # init script: syntax, command line built from conf.d, start_pre
+            sh -n /etc/init.d/olb-server
+            sh -c "ewarn(){ echo W: \$*; }; eerror(){ echo E: \$*; }
+                   . /etc/conf.d/olb-server; OLB_AFI32=1; RC_SVCNAME=olb-server
+                   . /etc/init.d/olb-server
+                   echo \"\$command \$command_args\"
+                   case \"\$command_args\" in
+                     *\"-r 0x43c00000 -b 0x0d000000 -s 0x01000000\"*\"-A 1\"*) ;;
+                     *) echo bad command_args; exit 1;;
+                   esac
+                   start_pre"
+            # the installed server stops before /dev/mem on an empty PL
+            mkdir -p /tmp/fm/fpga0; echo unknown > /tmp/fm/fpga0/state
+            if OLB_FPGA_MGR_DIR=/tmp/fm /usr/sbin/olb-server -1 2>/tmp/err; then exit 1; fi
+            grep "PL is not configured" /tmp/err
+          '
+
+      - name: Check the S9 DTS patch against alpine_linux_manual and Linux ${{ env.KERNEL_TAG }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y device-tree-compiler
+          git clone -q --depth 1 --branch "$KERNEL_TAG" --filter=blob:none --sparse \
+            https://github.com/gregkh/linux.git linux
+          git -C linux sparse-checkout set --no-cone \
+            '/arch/arm/boot/dts/xilinx/' '/include/dt-bindings/'
+          git init -q manual
+          git -C manual fetch -q --depth 1 https://github.com/alexsys87/alpine_linux_manual "$ALPINE_MANUAL_REF"
+          git -C manual checkout -q FETCH_HEAD
+          sh software/alpine/s9/check-dts.sh linux manual
+
+      - name: Package
+        run: |
+          cp dist/olb/armv7/*.apk dist/
+          tar -C dist -czf dist/olb-alpine-3.25-armv7-repo.tar.gz olb
+          rm -rf dist/olb
+          ls -la dist
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: alpine-3.25-armv7-apk
+          path: dist/
+
+  #---------------------------------------------------------------
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [gateware, server, openwrt, sigrok]
+    needs: [gateware, server, openwrt, sigrok, alpine]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -41,6 +41,13 @@ add_files -fileset constrs_1 -norecurse $root_dir/constraints/logic_analyzer.xdc
 create_ip -name processing_system7 -vendor xilinx.com -library ip \
           -module_name processing_system7_0
 
+# HP0 stays 32 bits here: system_top.v connects the 32-bit capture master
+# straight to the port, without an interconnect. The PS must then have
+# AFI0 32BitEn set; this design's own ps7_init does that, a boot loader
+# with a fixed PS configuration (the Alpine S9 SPL) does not. In that case
+# start olb-server with --afi32 0 (olb-la-test -A 0), or use the block
+# design flow, which keeps HP0 at its 64-bit reset state.
+
 set_property -dict [list \
     CONFIG.PCW_USE_M_AXI_GP0            {1} \
     CONFIG.PCW_USE_S_AXI_HP0            {1} \

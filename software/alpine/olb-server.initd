@@ -1,0 +1,46 @@
+#!/sbin/openrc-run
+# open-logic-bit capture core server for sigrok; settings in
+# /etc/conf.d/olb-server
+
+description="open-logic-bit capture core server for sigrok"
+
+: "${OLB_REG_BASE:=0x43c00000}"
+: "${OLB_BUF_BASE:=0x0d000000}"
+: "${OLB_BUF_SIZE:=0x01000000}"
+: "${OLB_SAMPLE_HZ:=100000000}"
+: "${OLB_LISTEN:=0.0.0.0}"
+: "${OLB_PORT:=7300}"
+
+command=/usr/sbin/olb-server
+# One line: OpenRC passes command_args through eval
+command_args="-l ${OLB_LISTEN} -p ${OLB_PORT} -r ${OLB_REG_BASE} -b ${OLB_BUF_BASE} -s ${OLB_BUF_SIZE} -f ${OLB_SAMPLE_HZ} ${OLB_AFI32:+-A ${OLB_AFI32}} ${OLB_OPTS}"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+# olb-server logs to stderr
+output_logger="logger -t ${RC_SVCNAME} -p daemon.info"
+error_logger="logger -t ${RC_SVCNAME} -p daemon.err"
+
+depend() {
+	need net
+	after firewall
+	use logger
+}
+
+start_pre() {
+	# Same check as olb-server's own, here so that "rc-service olb-server
+	# start" fails visibly: in the background the server would only log
+	# the error and exit. An AXI access to an empty PL hangs the CPU.
+	local st found=0
+	for st in /sys/class/fpga_manager/*/state; do
+		[ -r "$st" ] || continue
+		found=1
+		[ "$(cat "$st")" = operating ] && return 0
+	done
+	if [ $found = 1 ]; then
+		eerror "The PL is not configured: load the bitstream first"
+		eerror "(system.bit on the boot partition, or the fpga NAND partition)"
+		return 1
+	fi
+	ewarn "No FPGA manager: cannot check that the bitstream is loaded"
+	return 0
+}

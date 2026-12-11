@@ -10,7 +10,7 @@ PROG=/usr/sbin/olb-server
 start_service() {
 	config_load olb-server
 
-	local enabled listen port reg_base buf_base buf_size sample_hz
+	local enabled listen port reg_base buf_base buf_size sample_hz afi32
 	config_get_bool enabled main enabled 0
 	[ "$enabled" -eq 1 ] || return 0
 
@@ -20,12 +20,14 @@ start_service() {
 	config_get buf_base  main buf_base  0x1f000000
 	config_get buf_size  main buf_size  0x01000000
 	config_get sample_hz main sample_hz 100000000
+	config_get afi32     main afi32     ''
 
 	procd_open_instance
 	procd_set_param command "$PROG" \
 		--listen "$listen" --port "$port" \
 		--reg-base "$reg_base" --buf-base "$buf_base" \
 		--buf-size "$buf_size" --sample-hz "$sample_hz"
+	[ -n "$afi32" ] && procd_append_param command --afi32 "$afi32"
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

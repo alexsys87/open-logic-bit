@@ -1,0 +1,51 @@
+# Maintainer: Alexander <alexsys87@users.noreply.github.com>
+#
+# open-logic-bit on Zynq-7000: olb-server (network access to the capture
+# core for the libsigrok driver olb-zynq) and olb-la-test (bring-up).
+#
+# Built from this repository's working tree: build-apk.sh packs the needed
+# part of it into open-logic-bit-$pkgver.tar.gz next to a copy of this file
+# and fills in sha512sums there ("abuild checksum"). The file in the
+# repository therefore carries no checksums.
+pkgname=olb-server
+pkgver=1.0.0
+pkgrel=0
+pkgdesc="open-logic-bit capture core server for sigrok (Zynq-7000)"
+url="https://github.com/alexsys87/open-logic-bit"
+# /dev/mem access to physical addresses of the Zynq-7000 PS and PL
+arch="armv7 armhf"
+license="Apache-2.0"
+checkdepends="python3"
+subpackages="$pkgname-openrc olb-la-test:_la_test"
+source="open-logic-bit-$pkgver.tar.gz
+	olb-server.initd
+	olb-server.confd
+	"
+builddir="$srcdir/open-logic-bit-$pkgver"
+
+build() {
+	make -C software/olb-server CC="${CC:-gcc}" VERSION="$pkgver-r$pkgrel" \
+		CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" olb-server
+	${CC:-gcc} $CFLAGS -Wall -Wextra -o olb-la-test \
+		software/la_test/la_test.c $LDFLAGS
+}
+
+check() {
+	# PL state check, System RAM check, test-pattern check and the AFI
+	# register write, against a fake FPGA manager and a file in place of
+	# /dev/mem
+	sh software/tests/pl_check.sh software/olb-server/olb-server ./olb-la-test
+	CC="${CC:-gcc}" sh software/tests/devmem_file_test.sh
+}
+
+package() {
+	install -Dm755 software/olb-server/olb-server "$pkgdir"/usr/sbin/olb-server
+	install -Dm755 "$srcdir"/olb-server.initd "$pkgdir"/etc/init.d/olb-server
+	install -Dm644 "$srcdir"/olb-server.confd "$pkgdir"/etc/conf.d/olb-server
+	install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+}
+
+_la_test() {
+	pkgdesc="open-logic-bit capture core bring-up utility (Zynq-7000)"
+	install -Dm755 "$builddir"/olb-la-test "$subpkgdir"/usr/bin/olb-la-test
+}

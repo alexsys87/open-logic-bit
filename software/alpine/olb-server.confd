@@ -1,0 +1,32 @@
+# Settings for /etc/init.d/olb-server (open-logic-bit capture core server)
+#
+# Physical addresses. They must match the design (Vivado Address Editor)
+# and the reserved-memory node of the device tree (no-map).
+
+# Register window of logic_analyzer_axi (4 KiB). 0x43c00000 is the default
+# of the open-logic-bit block design. In a design that also holds the S9
+# add-ons, 0x43c00000 is taken by USB / CVBS, 0x43c10000 by VGA, 0x43c20000
+# by SDR and 0x43c70000 by sound: move the analyzer, e.g. to 0x43c80000.
+OLB_REG_BASE=0x43c00000
+
+# Capture buffer: the olb-buffer@d000000 node of the S9 DTS patch
+# (software/alpine/s9/patches). olb-server refuses a buffer that overlaps
+# "System RAM" in /proc/iomem.
+OLB_BUF_BASE=0x0d000000
+OLB_BUF_SIZE=0x01000000
+
+# Sample clock of the core (FCLK_CLK1), reported to sigrok
+OLB_SAMPLE_HZ=100000000
+
+# TCP endpoint for PulseView / sigrok-cli (driver olb-zynq)
+OLB_LISTEN=0.0.0.0
+OLB_PORT=7300
+
+# S_AXI_HP port to switch to 32 bits at start (0..3), empty: leave the PS as
+# the boot loader set it. Only for a 32-bit HP port (system_top.v, RTL flow):
+# the S9 SPL keeps every HP port at 64 bits. The block design flow uses a
+# 64-bit HP0 and needs nothing here. Check with: olb-la-test -t -c 32
+OLB_AFI32=
+
+# Further olb-server options, e.g. "-v"
+OLB_OPTS=""

@@ -75,7 +75,7 @@ set ps [create_bd_cell -type ip -vlnv xilinx.com:ip:processing_system7 ps7]
 set_property -dict [list \
     CONFIG.PCW_USE_M_AXI_GP0              {1} \
     CONFIG.PCW_USE_S_AXI_HP0              {1} \
-    CONFIG.PCW_S_AXI_HP0_DATA_WIDTH       {32} \
+    CONFIG.PCW_S_AXI_HP0_DATA_WIDTH       {64} \
     CONFIG.PCW_EN_CLK0_PORT               {1} \
     CONFIG.PCW_EN_CLK1_PORT               {1} \
     CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ   {100} \
@@ -140,6 +140,11 @@ apply_bd_automation -rule xilinx.com:bd_rule:axi4 -config [list \
     master_apm {0}] [get_bd_intf_pins la/S_AXI]
 
 # Capture data path: LA M_AXI -> HP0
+# HP0 is 64 bits wide, the reset state of the PS (AFI 32BitEn = 0), and the
+# interconnect upsizes the 32-bit capture master. A 32-bit HP port works
+# only if the boot loader runs this design's ps7_init, which sets 32BitEn;
+# a boot loader with a fixed PS configuration (the Alpine S9 SPL) keeps
+# every HP port at 64 bits and a 32-bit port then loses every other word.
 apply_bd_automation -rule xilinx.com:bd_rule:axi4 -config [list \
     Master {/la/M_AXI} Clk_master {/ps7/FCLK_CLK0} \
     Clk_slave {/ps7/FCLK_CLK0} Clk_xbar {/ps7/FCLK_CLK0} \

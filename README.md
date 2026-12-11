@@ -15,7 +15,7 @@
 | Каталог | Содержимое | Документация |
 |---|---|---|
 | [`gateware/`](gateware) | RTL ядра и обвязки, скрипты Vivado (BD и RTL-поток), XDC, тестбенчи | [README](gateware/README.md), [подключение портов](gateware/docs/PORTS.md) |
-| [`software/`](software) | `olb-server` для платы, драйвер libsigrok `olb-zynq`, OpenWrt-пакет, тесты | [README](software/README.md) |
+| [`software/`](software) | `olb-server` для платы, драйвер libsigrok `olb-zynq`, пакеты OpenWrt и Alpine, тесты | [README](software/README.md) |
 
 ## Быстрый старт
 
@@ -23,7 +23,7 @@
    Перед сборкой подставьте настройки PS7 своей платы и пины пробников
    ([подробно](gateware/README.md#сборка)).
 2. **Плата.** Зарезервируйте регион DDR под буфер в device tree, поставьте
-   `olb-server` (OpenWrt-пакет или статический бинарник из артефактов CI) и
+   `olb-server` (пакет OpenWrt или Alpine, либо статический бинарник из артефактов CI) и
    запустите его ([подробно](software/README.md#1-плата)).
 3. **ПК.** Возьмите из артефактов CI `libsigrok-0.5.2-ubuntu24.04-x86_64`, затем
    `LD_LIBRARY_PATH=…/lib pulseview` → Connect to Device → **open-logic-bit on
@@ -40,6 +40,8 @@
   **настоящий RTL** в Verilator, с побитовой проверкой данных и триггеров, на
   libsigrok 0.5.2 и master;
 - сборка OpenWrt-пакета официальным SDK `zynq/generic`;
+- сборка `.apk` в Alpine 3.25 armv7 с тестами в `check()` и проверка патча DTS
+  для Antminer S9;
 - подмена `libsigrok.so.4` под штатный PulseView из Ubuntu.
 
 ## Лицензии

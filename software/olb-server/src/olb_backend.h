@@ -24,6 +24,8 @@ struct olb_config {
 	uint32_t buf_base;      /* physical address of the capture buffer  */
 	uint32_t buf_size;      /* bytes, multiple of 32                    */
 	uint32_t sample_hz;     /* sample clock reported to clients         */
+	int pl_check;           /* devmem: refuse to start on an empty PL   */
+	int afi32;              /* devmem: HP port to set to 32 bits, or -1 */
 	unsigned sim_cycles;    /* sim backend: clock cycles per register read */
 	const char *sim_pattern;/* sim backend: probe stimulus name          */
 };

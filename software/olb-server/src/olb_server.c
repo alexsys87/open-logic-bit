@@ -44,6 +44,8 @@ static struct olb_config cfg = {
 	.buf_base    = DEF_BUF_BASE,
 	.buf_size    = DEF_BUF_SIZE,
 	.sample_hz   = DEF_SAMPLE_HZ,
+	.pl_check    = 1,
+	.afi32       = -1,
 	.sim_cycles  = 2000,
 	.sim_pattern = "counter",
 };
@@ -275,6 +277,10 @@ static void usage(const char *argv0)
 	       "  -b, --buf-base <addr>   capture buffer        (default 0x%08x)\n"
 	       "  -s, --buf-size <bytes>  capture buffer size   (default 0x%08x)\n"
 	       "  -f, --sample-hz <hz>    base sample clock     (default %u)\n"
+	       "  -P, --no-pl-check       do not check the FPGA manager state before\n"
+	       "                          touching the PL (devmem backend)\n"
+	       "  -A, --afi32 <n>         set S_AXI_HP<n> to 32 bits at start (for a\n"
+	       "                          32-bit port when the boot loader did not)\n"
 	       "  -1, --once              exit after the first client\n"
 	       "  -v, --verbose           log register writes\n"
 #ifdef OLB_WITH_SIM
@@ -300,6 +306,8 @@ int main(int argc, char **argv)
 		{ "buf-size",    required_argument, NULL, 's' },
 		{ "sample-hz",   required_argument, NULL, 'f' },
 		{ "once",        no_argument,       NULL, '1' },
+		{ "no-pl-check", no_argument,       NULL, 'P' },
+		{ "afi32",       required_argument, NULL, 'A' },
 		{ "verbose",     no_argument,       NULL, 'v' },
 		{ "backend",     required_argument, NULL, 'B' },
 		{ "sim-cycles",  required_argument, NULL, 1000 },
@@ -314,7 +322,7 @@ int main(int argc, char **argv)
 	int opt, lfd, one = 1;
 	struct sockaddr_in sa;
 
-	while ((opt = getopt_long(argc, argv, "l:p:r:b:s:f:1vB:h", opts, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "l:p:r:b:s:f:1PA:vB:h", opts, NULL)) != -1) {
 		switch (opt) {
 		case 'l': listen_ip = optarg; break;
 		case 'p': port = atoi(optarg); break;
@@ -323,6 +331,14 @@ int main(int argc, char **argv)
 		case 's': cfg.buf_size  = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'f': cfg.sample_hz = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case '1': once = 1; break;
+		case 'P': cfg.pl_check = 0; break;
+		case 'A':
+			if (optarg[0] < '0' || optarg[0] > '3' || optarg[1]) {
+				logmsg("--afi32 takes an HP port number, 0..3");
+				return 1;
+			}
+			cfg.afi32 = optarg[0] - '0';
+			break;
 		case 'v': verbose = 1; break;
 		case 'B': backend = optarg; break;
 		case 1000: cfg.sim_cycles = (unsigned)strtoul(optarg, NULL, 0); break;

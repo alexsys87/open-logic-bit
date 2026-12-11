@@ -39,6 +39,11 @@
  * License: Apache 2.0
  */
 
+/* 64-bit off_t: the PS registers (0xf8000000) are above 2 GiB. Current
+ * glibc and musl handle that anyway; older C libraries sign-extend a
+ * 32-bit off_t in mmap() */
+#define _FILE_OFFSET_BITS 64
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -49,6 +54,12 @@
 #include <time.h>
 #include <sys/mman.h>
 #include <getopt.h>
+#include <dirent.h>
+
+/* Test builds point this at a plain file standing in for physical memory */
+#ifndef OLB_DEVMEM
+#define OLB_DEVMEM "/dev/mem"
+#endif
 
 /* Register file */
 #define LA_BUFFER_CFG           0x00
@@ -120,6 +131,142 @@ static void *map_phys(int fd, unsigned long base, size_t len)
 	return p;
 }
 
+/*
+ * PL state check. An AXI access to the PL before a bitstream is loaded
+ * never completes on Zynq-7000: the CPU hangs. The kernel's Zynq FPGA
+ * manager reports "operating" once PCFG_DONE is set (also when U-Boot
+ * loaded the bitstream). Returns 0 when the PL is configured or the state
+ * cannot be known (no FPGA manager in the kernel: warning only), -1 when
+ * every FPGA manager reports another state.
+ * OLB_FPGA_MGR_DIR overrides /sys/class/fpga_manager (tests).
+ */
+static int pl_configured(void)
+{
+	const char *dir = getenv("OLB_FPGA_MGR_DIR");
+	char path[512], state[64], seen[128] = "";
+	struct dirent *de;
+	DIR *d;
+	int found = 0;
+
+	if (!dir || !*dir)
+		dir = "/sys/class/fpga_manager";
+	d = opendir(dir);
+	if (!d) {
+		fprintf(stderr, "warning: %s: %s; cannot check that the "
+			"bitstream is loaded\n", dir, strerror(errno));
+		return 0;
+	}
+	while ((de = readdir(d)) != NULL) {
+		FILE *f;
+		size_t n;
+
+		if (de->d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/state", dir, de->d_name);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		n = fread(state, 1, sizeof(state) - 1, f);
+		fclose(f);
+		state[n] = 0;
+		state[strcspn(state, "\r\n")] = 0;
+		found++;
+		if (!strcmp(state, "operating")) {
+			closedir(d);
+			return 0;
+		}
+		snprintf(seen + strlen(seen), sizeof(seen) - strlen(seen),
+			 "%s%.40s: %.40s", seen[0] ? ", " : "", de->d_name, state);
+	}
+	closedir(d);
+	if (!found) {
+		fprintf(stderr, "warning: no FPGA manager in %s; cannot "
+			"check that the bitstream is loaded\n", dir);
+		return 0;
+	}
+	fprintf(stderr, "the PL is not configured (%s): load the "
+		"bitstream first; an access to an empty PL hangs the CPU "
+		"(-P skips this check)\n", seen);
+	return -1;
+}
+
+/*
+ * Put S_AXI_HP<n> (AFI<n>) into 32-bit mode: 32BitEn, bit 0 of
+ * AFI_RDCHAN_CTRL (+0x00) and AFI_WRCHAN_CTRL (+0x14). The design's own
+ * ps7_init does this when the port is 32 bits wide in Vivado; a boot
+ * loader with a fixed PS configuration (the Alpine S9 SPL) leaves every
+ * HP port in its 64-bit reset state, and a 32-bit master then gets every
+ * other word wrong. Only for a port that nothing else uses at that moment.
+ */
+static int afi_set_32bit(int fd, int port)
+{
+	const uint32_t base = 0xf8008000u + 0x1000u * (uint32_t)port;
+	volatile uint32_t *afi;
+	uint32_t rd0, wr0;
+
+	afi = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+		   (off_t)base);
+	if (afi == MAP_FAILED) {
+		fprintf(stderr, "mmap AFI%d (0x%08x): %s\n", port, base,
+			strerror(errno));
+		return -1;
+	}
+	rd0 = afi[0x00 / 4];
+	wr0 = afi[0x14 / 4];
+	afi[0x00 / 4] = rd0 | 1u;
+	afi[0x14 / 4] = wr0 | 1u;
+	fprintf(stderr, "S_AXI_HP%d set to 32 bits (AFI%d RDCHAN_CTRL "
+		"0x%08x -> 0x%08x, WRCHAN_CTRL 0x%08x -> 0x%08x)\n", port, port,
+		rd0, afi[0x00 / 4], wr0, afi[0x14 / 4]);
+	munmap((void *)afi, 0x1000);
+	return 0;
+}
+
+/*
+ * The capture buffer must not be RAM the kernel uses: the PL would write
+ * over it. A reserved-memory node with no-map takes the range out of
+ * "System RAM" in /proc/iomem (ARM lists no-map ranges nowhere).
+ * Returns -1 on overlap, 0 otherwise (also when /proc/iomem cannot be
+ * read or shows no addresses: warning only).
+ * OLB_IOMEM overrides /proc/iomem (tests).
+ */
+static int buffer_outside_ram(uint32_t base, uint32_t size)
+{
+	const char *path = getenv("OLB_IOMEM");
+	unsigned long long s, e, last = (unsigned long long)base + size - 1;
+	char line[256];
+	int seen = 0, bad = 0;
+	FILE *f;
+
+	if (!path || !*path)
+		path = "/proc/iomem";
+	f = fopen(path, "r");
+	if (!f) {
+		fprintf(stderr, "warning: %s: %s; cannot check that the "
+			"buffer is outside kernel RAM\n", path, strerror(errno));
+		return 0;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		if (line[0] == ' ' || !strstr(line, ": System RAM"))
+			continue;
+		if (sscanf(line, "%llx-%llx", &s, &e) != 2)
+			continue;
+		if (e)
+			seen = 1;
+		if (s <= last && e >= base) {
+			fprintf(stderr, "buffer 0x%08x-0x%08llx overlaps kernel "
+				"RAM (System RAM %08llx-%08llx): reserve it with a "
+				"reserved-memory node with no-map\n", base, last, s, e);
+			bad = 1;
+		}
+	}
+	fclose(f);
+	if (!seen && !bad)
+		fprintf(stderr, "warning: no System RAM addresses in %s "
+			"(not root?); cannot check the buffer\n", path);
+	return bad ? -1 : 0;
+}
+
 static void usage(const char *argv0)
 {
 	printf("usage: %s [options]\n"
@@ -130,9 +277,13 @@ static void usage(const char *argv0)
 	       "  -f <hz>     sample rate, 100 MHz / 1..16 (default 100000000)\n"
 	       "  -n <n>      stop after n samples    (default 100000)\n"
 	       "  -T <ms>     give up after ms        (default %lu)\n"
-	       "  -t          enable internal test pattern generator\n"
+	       "  -t          internal test pattern (a counter) instead of the\n"
+	       "              probes; every captured word is checked\n"
 	       "  -o <file>   write decoded samples to file (raw uint32)\n"
-	       "  -R <file>   write the raw RLE words to file\n",
+	       "  -R <file>   write the raw RLE words to file\n"
+	       "  -P          skip the PL state check (FPGA manager)\n"
+	       "  -A <n>      set S_AXI_HP<n> to 32 bits first (32-bit port, boot\n"
+	       "              loader without the design's ps7_init)\n",
 	       argv0, DEF_REG_BASE, DEF_BUF_BASE, DEF_BUF_SIZE, DEF_TIMEOUT_MS);
 }
 
@@ -144,10 +295,10 @@ int main(int argc, char **argv)
 	unsigned long rate     = SAMPLE_CLOCK_HZ;
 	unsigned long limit    = 100000;
 	unsigned long timeout  = DEF_TIMEOUT_MS;
-	int channels = 16, test_mode = 0, opt;
+	int channels = 16, test_mode = 0, pl_check = 1, afi32 = -1, opt;
 	const char *out_file = NULL, *raw_file = NULL;
 
-	while ((opt = getopt(argc, argv, "r:b:s:c:f:n:T:to:R:h")) != -1) {
+	while ((opt = getopt(argc, argv, "r:b:s:c:f:n:T:to:R:PA:h")) != -1) {
 		switch (opt) {
 		case 'r': reg_base  = strtoul(optarg, NULL, 0); break;
 		case 'b': buf_base  = strtoul(optarg, NULL, 0); break;
@@ -159,6 +310,14 @@ int main(int argc, char **argv)
 		case 't': test_mode = 1; break;
 		case 'o': out_file  = optarg; break;
 		case 'R': raw_file  = optarg; break;
+		case 'P': pl_check  = 0; break;
+		case 'A':
+			if (optarg[0] < '0' || optarg[0] > '3' || optarg[1]) {
+				fprintf(stderr, "-A takes an HP port number, 0..3\n");
+				return 1;
+			}
+			afi32 = optarg[0] - '0';
+			break;
 		default:  usage(argv[0]); return 1;
 		}
 	}
@@ -187,11 +346,19 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	int fd = open("/dev/mem", O_RDWR | O_SYNC);
+	if (pl_check && pl_configured() < 0)
+		return 1;
+	if (buffer_outside_ram((uint32_t)buf_base, (uint32_t)buf_size) < 0)
+		return 1;
+
+	int fd = open(OLB_DEVMEM, O_RDWR | O_SYNC);
 	if (fd < 0) {
 		perror("open /dev/mem");
 		return 1;
 	}
+
+	if (afi32 >= 0 && afi_set_32bit(fd, afi32) < 0)
+		return 1;
 
 	regs = map_phys(fd, reg_base, 0x1000);
 	if (!regs)
@@ -287,6 +454,47 @@ int main(int argc, char **argv)
 	if (sts & LA_STS_DATA_LOSS)
 		fprintf(stderr, "warning: STS.DATA_LOSS set\n");
 
+	/*
+	 * Test pattern: the counter advances on every sample, so every word
+	 * holds the previous value + 1 with a run length of 1. A port width
+	 * mismatch on S_AXI_HP (32-bit master, 64-bit AFI or the other way
+	 * round) breaks every other word; a wrong buffer address or caching
+	 * breaks runs of them.
+	 */
+	int bad_pattern = 0;
+	if (test_mode && words > 1) {
+		uint32_t vmask = (channels == 32) ? 0xffffffffu
+				 : ((1u << channels) - 1);
+		unsigned long errors = 0, first_err = 0;
+		uint32_t prev = buf[0] & vmask;
+
+		for (unsigned long i = 1; i < words; i++) {
+			uint32_t w = buf[i];
+			uint32_t value = w & vmask;
+			uint32_t repeat = (channels == 32) ? 1 : (w >> channels);
+
+			if (value != ((prev + 1) & vmask) || repeat != 1) {
+				if (!errors)
+					first_err = i;
+				errors++;
+			}
+			prev = value;
+		}
+		if (errors) {
+			fprintf(stderr, "test pattern: %lu of %lu words wrong, first "
+				"at word %lu (0x%08x after 0x%08x)\n", errors,
+				words - 1, first_err, buf[first_err],
+				buf[first_err - 1]);
+			if (errors * 3 > words)
+				fprintf(stderr, "  about every other word: check the "
+					"S_AXI_HP width (PS7 setting vs AFI 32BitEn, "
+					"see -A)\n");
+			bad_pattern = 1;
+		} else {
+			printf("test pattern: all %lu words correct\n", words);
+		}
+	}
+
 	if (raw_file) {
 		FILE *f = fopen(raw_file, "wb");
 		if (!f) { perror(raw_file); return 1; }
@@ -316,5 +524,5 @@ int main(int argc, char **argv)
 		printf("%lu decoded samples -> %s\n", total, out_file);
 	}
 
-	return 0;
+	return bad_pattern ? 2 : 0;
 }

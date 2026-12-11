@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 09:48:40 +0300
+Subject: [PATCH] ARM: dts: antminer-s9: reserve the open-logic-bit capture
+ buffer
+
+Reserve 16 MiB at 0x0d000000 (no-map) for the capture buffer of the
+open-logic-bit logic analyzer core in the PL. The core writes the
+samples to DDR through S_AXI_HP, which bypasses the CPU caches;
+olb-server and olb-la-test read them back through /dev/mem.
+
+The range lies below the U-Boot relocation area at the top of RAM and
+clear of the boot.scr load addresses; U-Boot places the relocated
+initrd and DTB around reserved-memory regions.
+---
+ arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts b/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts
+index e76137c..6276b6b 100644
+--- a/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts
++++ b/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts
+@@ -39,6 +39,25 @@
+ 		#size-cells = <1>;
+ 		ranges;
+ 
++		/*
++		 * open-logic-bit capture buffer (olb-server, olb-la-test).
++		 * The PL writes it through S_AXI_HP, past the CPU caches.
++		 * no-map keeps the kernel off it entirely and out of
++		 * "System RAM" in /proc/iomem, which olb-server checks.
++		 * Below the area U-Boot relocates itself to at the top of
++		 * RAM (a region there makes bootm print "reserving fdt
++		 * memory region failed ... -17"), and clear of the load
++		 * addresses of boot.scr (0x2000000 bitstream, 0x5000000
++		 * uInitrd, 0x6000000 fit.itb). U-Boot reads this node and
++		 * puts the relocated initrd and DTB (below initrd_high,
++		 * 0xefff000) around it. Keep in step with OLB_BUF_BASE and
++		 * OLB_BUF_SIZE in /etc/conf.d/olb-server.
++		 */
++		olb_buffer: olb-buffer@d000000 {
++			reg = <0xd000000 0x1000000>;
++			no-map;
++		};
++
+ 		bootcount@efffff0 {
+ 			reg = <0xefffff0 0x10>;
+ 			no-map;
+-- 
+2.43.0
+
