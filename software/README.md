@@ -160,12 +160,46 @@ software/libsigrok/build.sh 0.5.2 $HOME/olb-sigrok all-drivers
 (`integrate.sh`) и ставит всё в указанный префикс. Зависимости — те же, что в
 шаге `Install build dependencies` в `.github/workflows/ci.yml`.
 
-### Windows
+### Windows: собранный PulseView
 
-Готовой сборки пока нет. Официальный PulseView для Windows собирается
-кросс-компиляцией через MXE и содержит libsigrok внутри, так что драйвер туда
-не подложить — нужна полная пересборка PulseView. Пока можно использовать
-PulseView из Linux под WSL2 (WSLg показывает окна напрямую) по инструкции выше.
+Штатный PulseView для Windows не подходит. Его собирают через MXE статически,
+libsigrok сидит внутри `pulseview.exe`, и драйвер в него не подложить. Поэтому
+CI собирает PulseView целиком: артефакт `pulseview-olb-windows-x86_64`, архив
+`PulseView-olb-windows-x86_64.zip`.
+
+```
+PulseView-olb/
+  bin/pulseview.exe     PulseView 0.5.0-git, все DLL, плагины Qt, qt.conf
+  bin/sigrok-cli.exe    sigrok-cli 0.8.0-git
+  lib/python3.x/        стандартная библиотека Python для декодеров
+  share/libsigrokdecode декодеры протоколов
+```
+
+Установка не нужна: распакуйте архив куда угодно и запустите
+`bin\pulseview.exe`. Подключение то же, что в Linux: **Connect to Device** →
+**open-logic-bit on Zynq (olb-server)** → **TCP/IP** → **Raw TCP** → адрес
+платы, порт 7300 → **Scan for devices**.
+
+```bat
+bin\pulseview.exe -d olb-zynq:conn=tcp/192.168.1.10/7300
+bin\sigrok-cli.exe -d olb-zynq:conn=tcp/192.168.1.10/7300 --scan
+```
+
+Сборка — `software/libsigrok/build-windows.sh` в оболочке MSYS2 UCRT64. Список
+пакетов MSYS2 — в задаче `windows` в `.github/workflows/ci.yml`. Скрипт берёт те
+же ревизии, что `build.sh`, и PulseView `af02198`. В CMake PulseView убирается
+ветка, рассчитанная на статический Qt из MXE. Потом в одну папку собирается
+всё, что загружают exe, плагины и модули Python.
+
+Что CI проверяет после сборки, предварительно спрятав MSYS2, чтобы ничего не
+подтянулось из него:
+- `sigrok-cli -L` видит `olb-zynq` и декодеры, Python берётся из папки;
+- сквозной тест `tests/e2e_fake.sh`: скан, частоты, побитовая проверка
+  захвата на трёх частотах, точный лимит, тестовый режим, недоступный сервер.
+  Вместо платы — `tests/fake_olb_server.py`, модель ядра на уровне протокола,
+  потому что симуляция Verilator под Windows не собирается;
+- `pulseview -V` видит драйвер и декодеры, а с `-d olb-zynq:...` находит
+  устройство и открывает его.
 
 ### Строка подключения
 
@@ -276,6 +310,7 @@ sigrok-cli → libsigrok → `olb-zynq` → TCP → сервер → RTL и пр
 | Gateware simulation | регрессия RTL (Icarus) + lint (Verilator) | — |
 | olb-server | сборка с `-Werror` для хоста и статически для armhf, проверки защит | `olb-server-armhf` |
 | OpenWrt package | сборка пакетов SDK OpenWrt 23.05.6 `zynq/generic`, проверка состава ipk | `openwrt-23.05-zynq-ipk` |
+| PulseView for Windows | сборка PulseView, sigrok-cli и libsigrok с `olb-zynq` в MSYS2, затем без MSYS2: сквозной тест sigrok-cli против модели сервера, запуск PulseView с подключением | `pulseview-olb-windows-x86_64` |
 | Alpine apk | `abuild` в Alpine 3.25 armv7 (qemu) с тестами в `check()`, установка в чистый контейнер, проверка патча DTS на `alpine_linux_manual` и Linux v6.6.164 | `alpine-3.25-armv7-apk` |
 | libsigrok 0.5.2 / master | сборка со всеми драйверами, протокольный и сквозной тесты, проверка подмены под штатный PulseView | `libsigrok-*-ubuntu24.04-x86_64` |
 

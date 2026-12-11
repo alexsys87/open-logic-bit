@@ -10,7 +10,8 @@
 - до 32 каналов, сэмплирование до 100 МГц, RLE-сжатие в железе;
 - буфер в DDR любого размера (через `reserved-memory`);
 - триггеры по уровню и фронту на любых каналах;
-- PulseView / sigrok-cli по сети, Linux на ПК или на самой плате.
+- PulseView / sigrok-cli по сети: на Linux — штатный PulseView с подменённой
+  libsigrok, на Windows — собранный в CI PulseView с драйвером.
 
 | Каталог | Содержимое | Документация |
 |---|---|---|
@@ -42,7 +43,8 @@
 - сборка OpenWrt-пакета официальным SDK `zynq/generic`;
 - сборка `.apk` в Alpine 3.25 armv7 с тестами в `check()` и проверка патча DTS
   для Antminer S9;
-- подмена `libsigrok.so.4` под штатный PulseView из Ubuntu.
+- подмена `libsigrok.so.4` под штатный PulseView из Ubuntu;
+- сборка PulseView для Windows (MSYS2) и его проверка без MSYS2.
 
 ## Лицензии
 
