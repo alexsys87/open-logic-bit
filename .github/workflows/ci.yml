@@ -237,7 +237,7 @@ jobs:
             chown -R builder:builder /home/builder/src
             su - builder -c "SUDO=sudo abuild-keygen -a -i -n && sh src/software/alpine/build-apk.sh packages"
             cp -R /home/builder/packages/olb /src/dist/
-            cp /home/builder/.abuild/*.rsa.pub /src/dist/olb/
+            cp /etc/apk/keys/builder-*.rsa.pub /src/dist/olb/
             chmod -R a+rX /src/dist
           '
           find dist -type f | sort
