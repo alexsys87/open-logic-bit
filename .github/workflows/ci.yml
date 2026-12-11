@@ -228,7 +228,8 @@ jobs:
       - name: Build the packages with abuild (armv7 under qemu)
         run: |
           mkdir -p dist
-          docker run --rm --platform linux/arm/v7 -v "$PWD":/src "$ALPINE_IMAGE" sh -euxc '
+          docker run --rm --platform linux/arm/v7 -v "$PWD":/src \
+            -e HOST_IDS="$(id -u):$(id -g)" "$ALPINE_IMAGE" sh -euxc '
             apk add --no-cache alpine-sdk sudo
             adduser -D -s /bin/ash builder
             addgroup builder abuild
@@ -238,7 +239,7 @@ jobs:
             su - builder -c "SUDO=sudo abuild-keygen -a -i -n && sh src/software/alpine/build-apk.sh packages"
             cp -R /home/builder/packages/olb /src/dist/
             cp /etc/apk/keys/builder-*.rsa.pub /src/dist/olb/
-            chmod -R a+rX /src/dist
+            chown -R "$HOST_IDS" /src/dist
           '
           find dist -type f | sort
 
